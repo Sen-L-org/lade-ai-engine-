@@ -11,9 +11,8 @@ def haversine_m(lat1, lon1, lat2, lon2):
 
 def _parse_lade_time(series: pd.Series) -> pd.Series:
     s = series.astype(str).str.strip()
-    # Nếu chuỗi thiếu năm (MM-DD HH:MM:SS, dài 14 ký tự), ghép thêm năm giả định 2022-
     has_year = s.str.match(r"^\d{4}-")
-    s_full = np.where(has_year, s, "2022-" + s)
+    s_full = pd.Series(np.where(has_year, s, "2022-" + s), index=series.index)
     return pd.to_datetime(s_full, format="%Y-%m-%d %H:%M:%S", errors="coerce")
 
 def compute_aoi_priors(
