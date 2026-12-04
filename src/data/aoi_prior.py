@@ -9,6 +9,13 @@ def haversine_m(lat1, lon1, lat2, lon2):
     a = np.sin(dphi / 2.0)**2 + np.cos(phi1) * np.cos(phi2) * np.sin(dlambda / 2.0)**2
     return 2.0 * R * np.arctan2(np.sqrt(a), np.sqrt(1.0 - a))
 
+def _parse_lade_time(series: pd.Series) -> pd.Series:
+    s = series.astype(str).str.strip()
+    # Nếu chuỗi thiếu năm (MM-DD HH:MM:SS, dài 14 ký tự), ghép thêm năm giả định 2022-
+    has_year = s.str.match(r"^\d{4}-")
+    s_full = np.where(has_year, s, "2022-" + s)
+    return pd.to_datetime(s_full, format="%Y-%m-%d %H:%M:%S", errors="coerce")
+
 def compute_aoi_priors(
     df: pd.DataFrame,
     max_gps_lag_s: float = 60.0,
@@ -24,11 +31,10 @@ def compute_aoi_priors(
 
     valid_mask = df["end_dist_m"] <= max_end_dist_m
     if "delivery_time" in df.columns and "delivery_gps_time" in df.columns:
-        lag = (
-            pd.to_datetime(df["delivery_gps_time"])
-            - pd.to_datetime(df["delivery_time"])
-        ).dt.total_seconds()
-        valid_mask &= lag.abs() <= max_gps_lag_s
+        t_del = _parse_lade_time(df["delivery_time"])
+        t_gps = _parse_lade_time(df["delivery_gps_time"])
+        lag = (t_gps - t_del).dt.total_seconds()
+        valid_mask &= lag.notna() & (lag.abs() <= max_gps_lag_s)
 
     clean_df = df[valid_mask]
 
