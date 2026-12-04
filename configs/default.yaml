@@ -1,0 +1,6 @@
+﻿data:
+  max_gps_lag_s: 60
+  max_end_dist_m: 1500
+  min_aoi_orders: 20
+  min_R_prior_m: 15.0
+  mad_multiplier: 3.5

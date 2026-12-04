@@ -1,0 +1,11 @@
+﻿__pycache__/
+*.py[cod]
+*.csv
+*.parquet
+*.pkl
+*.xz
+*.zip
+*.pt
+*.pth
+.ipynb_checkpoints/
+.env
