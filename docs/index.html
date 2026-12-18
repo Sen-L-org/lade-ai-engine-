@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LaDe traj_20s — Space-Time Cube</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      background: rgba(13, 17, 23, 0.85);
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 14px 16px;
+      width: 300px;
+      backdrop-filter: blur(6px);
+      z-index: 10;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    #hud h1 {
+      font-size: 15px;
+      margin-bottom: 6px;
+      color: #58a6ff;
+    }
+    .stat { color: #8b949e; }
+    .stat b { color: #e6edf3; font-weight: 600; }
+    .controls {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #30363d;
+    }
+    input[type="range"] {
+      width: 100%;
+      margin-top: 6px;
+      accent-color: #58a6ff;
+    }
+    .hint {
+      position: fixed;
+      bottom: 14px;
+      left: 16px;
+      font-size: 12px;
+      color: #8b949e;
+      z-index: 10;
+    }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>LaDe traj_20s — Space-Time Cube</h1>
+    <div id="meta" class="stat"></div>
+    <div class="controls">
+      <div class="stat">
+        Lát cắt giờ: <b id="timeLabel">00:00:00</b> (slot <b id="slotLabel">0</b>)
+      </div>
+      <div class="stat">
+        Active: <b id="activeLabel">0</b> | NaN: <b id="nanLabel">0%</b>
+      </div>
+      <input id="slotSlider" type="range" min="0" max="4319" value="2160" />
+    </div>
+  </div>
+  <div class="hint">Kéo chuột trái: xoay • Cuộn: zoom • Chuột phải: dịch chuyển</div>
+
+  <!-- Dữ liệu xuất từ notebook -->
+  <script src="data.js"></script>
+
+  <!-- Three.js & OrbitControls (importmap CDN) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const data = window.SLICE_DATA;
+    const { ds, n_couriers, slots_per_day, active_counts, points } = data;
+
+    // Tính thống kê tổng quan
+    const avgActive = active_counts.reduce((a, b) => a + b, 0) / active_counts.length;
+    const avgNan = (1 - avgActive / n_couriers) * 100;
+    document.getElementById("meta").innerHTML =
+      `Ngày: <b>ds=${ds}</b> • Shipper: <b>${n_couriers.toLocaleString()}</b><br>` +
+      `Điểm mẫu: <b>${points.length.toLocaleString()}</b> • TB NaN: <b>${avgNan.toFixed(1)}%</b>`;
+
+    // Khởi tạo Scene, Camera, Renderer
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1117);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(160, 120, 190);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 45, 0);
+
+    // Tự động scale tọa độ x, y (mét phẳng) về khung hộp ~120x120 để dễ nhìn
+    let maxAbs = 1;
+    for (let i = 0; i < points.length; i++) {
+      const ax = Math.abs(points[i][1]);
+      const ay = Math.abs(points[i][2]);
+      if (ax > maxAbs) maxAbs = ax;
+      if (ay > maxAbs) maxAbs = ay;
+    }
+    const xyScale = 60 / maxAbs;
+    const cubeHeight = 90; // Chiều cao trục thời gian (slot 0 -> 4319)
+
+    // Lưới đáy & trục tham chiếu
+    const grid = new THREE.GridHelper(120, 12, 0x30363d, 0x21262d);
+    scene.add(grid);
+
+    const boxGeo = new THREE.BoxGeometry(120, cubeHeight, 120);
+    const boxEdges = new THREE.EdgesGeometry(boxGeo);
+    const boxLines = new THREE.LineSegments(
+      boxEdges,
+      new THREE.LineBasicMaterial({ color: 0x30363d, transparent: true, opacity: 0.7 })
+    );
+    boxLines.position.y = cubeHeight / 2;
+    scene.add(boxLines);
+
+    // Dựng đám mây điểm 3D (x = lng_rel, y = thời gian, z = lat_rel)
+    const positions = new Float32Array(points.length * 3);
+    const colors = new Float32Array(points.length * 3);
+    const color = new THREE.Color();
+
+    for (let i = 0; i < points.length; i++) {
+      const [slot, xRel, yRel] = points[i];
+      const tNorm = slot / (slots_per_day - 1);
+
+      positions[i * 3] = xRel * xyScale;
+      positions[i * 3 + 1] = tNorm * cubeHeight;
+      positions[i * 3 + 2] = -yRel * xyScale;
+
+      // Dải màu theo giờ: xanh dương (0h) -> xanh ngọc -> vàng -> đỏ cam (24h)
+      color.setHSL(0.62 - tNorm * 0.58, 0.85, 0.58);
+      colors[i * 3] = color.r;
+      colors[i * 3 + 1] = color.g;
+      colors[i * 3 + 2] = color.b;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.PointsMaterial({
+      size: 1.25,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      sizeAttenuation: true,
+    });
+    scene.add(new THREE.Points(geo, mat));
+
+    // Mặt phẳng cắt thời gian (Slice Plane)
+    const planeGeo = new THREE.PlaneGeometry(120, 120);
+    const planeMat = new THREE.MeshBasicMaterial({
+      color: 0x58a6ff,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const slicePlane = new THREE.Mesh(planeGeo, planeMat);
+    slicePlane.rotation.x = -Math.PI / 2;
+    scene.add(slicePlane);
+
+    // Cập nhật HUD & vị trí mặt phẳng cắt
+    const slider = document.getElementById("slotSlider");
+    const timeLabel = document.getElementById("timeLabel");
+    const slotLabel = document.getElementById("slotLabel");
+    const activeLabel = document.getElementById("activeLabel");
+    const nanLabel = document.getElementById("nanLabel");
+
+    function formatSlotTime(slot) {
+      const sec = slot * 20;
+      const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+      const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+      const s = String(sec % 60).padStart(2, "0");
+      return `${h}:${m}:${s}`;
+    }
+
+    function updateSlice(slot) {
+      const tNorm = slot / (slots_per_day - 1);
+      slicePlane.position.y = tNorm * cubeHeight;
+      const active = active_counts[slot] ?? 0;
+      const nanPct = (1 - active / n_couriers) * 100;
+
+      timeLabel.textContent = formatSlotTime(slot);
+      slotLabel.textContent = slot;
+      activeLabel.textContent = active.toLocaleString();
+      nanLabel.textContent = `${nanPct.toFixed(1)}%`;
+    }
+
+    slider.addEventListener("input", () => updateSlice(Number(slider.value)));
+    updateSlice(Number(slider.value));
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
